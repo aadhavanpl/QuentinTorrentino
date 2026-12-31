@@ -1,4 +1,4 @@
-# Quentin Torrentino
+# QuentinTorrentino
 
 <img width="5120" height="1424" alt="banner" src="https://github.com/user-attachments/assets/9d127b82-3e0f-4288-a8ba-a2fd918469e7" />
 
@@ -6,6 +6,49 @@
 <br>
 
 > A (very) simple BitTorrent client built using GO
+
+## Installation
+
+Works on macOS 13 or newer and Linux, on both Intel and ARM.
+
+**Install via Homebrew**
+
+```bash
+brew install aadhavanpl/tap/quentin-torrentino
+```
+
+**Or via script**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aadhavanpl/QuentinTorrentino/master/install.sh | bash
+```
+
+**With an AI agent**
+
+Tell your agent:
+
+> Install QuentinTorrentino for me by reading https://github.com/aadhavanpl/QuentinTorrentino/blob/master/README.md
+
+**Manual installation**
+
+```bash
+git clone https://github.com/aadhavanpl/QuentinTorrentino.git
+cd QuentinTorrentino
+make install
+```
+
+## Usage
+<img width="1103" height="267" alt="Screenshot 2026-12-31 at 7 08 17 PM" src="https://github.com/user-attachments/assets/9e99d7cb-ba32-45e1-86c9-31ddacfbbc2d" />
+
+```bash
+qt                                        # interactive menu
+qt file.torrent                           # specific torrent
+qt folder                                 # pick from the torrents in a folder
+qt -o folder file.torrent                 # save to a folder
+
+qt -h                                     # show help
+qt -debug                                 # show all logs
+```
 
 ## Idea
 - Parse the `.torrent` file and extract the metadata & `info_hash`.
@@ -17,22 +60,7 @@
 
 tl;dr: parse -> connect -> download -> verify -> assemble
 
-## Usage
-
-<img width="1103" height="267" alt="Screenshot 2026-12-31 at 7 08 17 PM" src="https://github.com/user-attachments/assets/9e99d7cb-ba32-45e1-86c9-31ddacfbbc2d" />
-
-```bash
-make install                              # binary setup
-qt                                        # interactive menu
-qt file.torrent                           # specific torrent
-qt folder                                 # save to a folder
-qt -o folder file.torrent
-
-qt -h                                     # show help
-qt -debug                                 # show all logs
-```
-
-## `.torrent` file structure
+### `.torrent` file structure
 > Contains the torrent metadata and the information to connect to the trackers, encoded in **Bencode**
 
 ### Bencode format
@@ -54,7 +82,7 @@ The important contents of the `.torrent` file are the announce url (tracker), an
 
 This project uses a [pre-built parser](https://github.com/jackpal/bencode-go).
 
-## BitTorrent specification
+### BitTorrent specification
 
 - [BEP 3](https://www.bittorrent.org/beps/bep_0003.html): the core protocol
 - [BEP 5](https://www.bittorrent.org/beps/bep_0005.html): DHT
@@ -68,3 +96,6 @@ This project uses a [pre-built parser](https://github.com/jackpal/bencode-go).
 - Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
 - Colors are turned off if `NO_COLOR` is set. Without a terminal, `qt` prints plain progress lines.
 - Not supported: seeding, magnet links, WebSocket (`wss://`) trackers, encrypted connections and IPv6 peer discovery.
+
+## License
+[MIT](LICENSE)
