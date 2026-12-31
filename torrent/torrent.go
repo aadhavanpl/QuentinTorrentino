@@ -5,7 +5,9 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,8 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/jackpal/bencode-go"
+	"time"
 )
 
 type TorrentFile struct {
@@ -37,11 +38,7 @@ type Torrent struct {
 	PieceLength int
 	Length      int
 	Name        string
-}
-
-type BencodeTrackerResponse struct {
-	Interval int    `bencode:"interval"`
-	Peers    string `bencode:"peers"`
+	timeout     time.Duration // defaultTimeout if zero
 }
 
 type Peer struct {
@@ -63,7 +60,7 @@ func ParsePeer(addr string) (Peer, error) {
 	if ip == nil {
 		return Peer{}, fmt.Errorf("Invalid IP address %q", host)
 	}
-	port, err := strconv.Atoi(portStr)
+	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil {
 		return Peer{}, err
 	}
@@ -118,6 +115,9 @@ func parseBencodeString(data []byte, i int) ([]byte, int, error) {
 	length := 0
 	for k := i; k < j; k++ {
 		length = length*10 + int(data[k]-'0')
+		if length > len(data) {
+			return nil, 0, fmt.Errorf("string overruns buffer at %d", i)
+		}
 	}
 	start := j + 1
 	if start+length > len(data) {
@@ -199,7 +199,11 @@ func parseBencodeValue(data []byte, i int) (interface{}, int, error) {
 			if data[j] < '0' || data[j] > '9' {
 				return nil, 0, fmt.Errorf("malformed integer at %d", i)
 			}
-			val = val*10 + int(data[j]-'0')
+			digit := int(data[j] - '0')
+			if val > (math.MaxInt-digit)/10 {
+				return nil, 0, fmt.Errorf("integer too large at %d", i)
+			}
+			val = val*10 + digit
 			j++
 		}
 		if j >= len(data) {
@@ -321,14 +325,23 @@ func ParseTorrentFile(torrentFilePath string) (TorrentFile, error) {
 			if !ok {
 				return TorrentFile{}, fmt.Errorf("malformed file entry in info")
 			}
-			if fileLength, ok := file["length"].(int); ok {
-				length += fileLength
+			fileLength, ok := file["length"].(int)
+			if !ok || fileLength < 0 || length+fileLength < 0 {
+				return TorrentFile{}, fmt.Errorf("invalid file length in info")
 			}
+			length += fileLength
 		}
+	}
+
+	if length <= 0 || pieceLength <= 0 {
+		return TorrentFile{}, fmt.Errorf("invalid length %d or piece length %d", length, pieceLength)
 	}
 
 	/* split pieces into [20]byte hashes */
 	pieceBytes := []byte(pieces)
+	if want := (length-1)/pieceLength + 1; len(pieceBytes)%20 != 0 || len(pieceBytes)/20 != want {
+		return TorrentFile{}, fmt.Errorf("expected %d piece hashes, got %d bytes", want, len(pieceBytes))
+	}
 	numPieces := len(pieceBytes) / 20
 	pieceHashes := make([][20]byte, numPieces)
 	for i := 0; i < numPieces; i++ {
@@ -365,18 +378,18 @@ func BuildTrackerUrl(announce string, torrentFile TorrentFile, peerId [20]byte) 
 		return "", err
 	}
 
-	params := url.Values{
-		"info_hash":  []string{string(torrentFile.InfoHash[:])},
-		"peer_id":    []string{string(peerId[:])},
-		"port":       []string{strconv.Itoa(int(PORT))},
-		"uploaded":   []string{"0"},
-		"downloaded": []string{"0"},
-		"compact":    []string{"1"},
-		"left":       []string{strconv.Itoa(torrentFile.Length)},
-		"event":      []string{"started"},
-	}
+	params := base.Query() // private trackers keep a passkey here
+	params.Set("info_hash", string(torrentFile.InfoHash[:]))
+	params.Set("peer_id", string(peerId[:]))
+	params.Set("port", strconv.Itoa(int(PORT)))
+	params.Set("uploaded", "0")
+	params.Set("downloaded", "0")
+	params.Set("compact", "1")
+	params.Set("left", strconv.Itoa(torrentFile.Length))
+	params.Set("event", "started")
 
-	base.RawQuery = params.Encode()
+	// Not every tracker decodes + as a space in the binary info_hash
+	base.RawQuery = strings.ReplaceAll(params.Encode(), "+", "%20")
 	return base.String(), nil
 }
 
@@ -441,20 +454,53 @@ func requestPeersFromTracker(torrentFile TorrentFile, peerId [20]byte, tracker s
 }
 
 func requestPeersHTTP(trackerUrl string) ([]Peer, error) {
-	httpClient := &http.Client{}
+	httpClient := &http.Client{Timeout: 10 * time.Second}
 	resp, err := httpClient.Get(trackerUrl)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	trackerResponse := BencodeTrackerResponse{}
-	err = bencode.Unmarshal(resp.Body, &trackerResponse)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
+	value, _, err := parseBencodeValue(body, 0)
+	if err != nil {
+		return nil, fmt.Errorf("malformed tracker response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	response, ok := value.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("malformed tracker response (HTTP %d)", resp.StatusCode)
+	}
+	if reason, ok := response["failure reason"].(string); ok {
+		return nil, fmt.Errorf("tracker refused the request: %s", reason)
+	}
 
-	return ParseTrackerResponse([]byte(trackerResponse.Peers))
+	switch peers := response["peers"].(type) {
+	case string:
+		return ParseTrackerResponse([]byte(peers))
+	case []interface{}:
+		return parsePeerDicts(peers), nil
+	default:
+		return nil, fmt.Errorf("tracker response has no peers")
+	}
+}
+
+// parsePeerDicts parses the non-compact peer list some trackers still send
+func parsePeerDicts(dicts []interface{}) []Peer {
+	peers := []Peer{}
+	for _, d := range dicts {
+		dict, _ := d.(map[string]interface{})
+		host, _ := dict["ip"].(string)
+		port, _ := dict["port"].(int)
+		peer, err := ParsePeer(net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		peers = append(peers, peer)
+	}
+	return peers
 }
 
 func ParseTrackerResponse(peersData []byte) ([]Peer, error) {

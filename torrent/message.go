@@ -20,6 +20,10 @@ const (
 	MsgCancel        messageID = 8
 )
 
+// maxMessageLength is far above any real message, but stops a bad length
+// prefix from making us allocate gigabytes
+const maxMessageLength = 1 << 20
+
 // Message stores the id and payload of a peer message
 type Message struct {
 	ID      messageID
@@ -52,6 +56,10 @@ func ReadMessage(r io.Reader) (*Message, error) {
 	// keep-alive message
 	if length == 0 {
 		return nil, nil
+	}
+
+	if length > maxMessageLength {
+		return nil, fmt.Errorf("Message too long. %d > %d", length, maxMessageLength)
 	}
 
 	messageBuf := make([]byte, length)

@@ -67,3 +67,26 @@ func TestExtractInfoBytes(t *testing.T) {
 		t.Fatalf("expected error for missing info dict")
 	}
 }
+
+func TestParseTorrentFileRejectsMalformed(t *testing.T) {
+	const hash = "01234567890123456789"
+	tests := map[string]string{
+		"overflowing string length": "d9223372036854775807:ae",
+		"overflowing integer":       "d4:infod6:lengthi99999999999999999999e12:piece lengthi4e6:pieces20:" + hash + "ee",
+		"negative length":           "d4:infod6:lengthi-5e12:piece lengthi4e6:pieces20:" + hash + "ee",
+		"zero piece length":         "d4:infod6:lengthi4e12:piece lengthi0e6:pieces20:" + hash + "ee",
+		"partial piece hash":        "d4:infod6:lengthi4e12:piece lengthi4e6:pieces21:" + hash + "xee",
+		"too few pieces":            "d4:infod6:lengthi8e12:piece lengthi4e6:pieces20:" + hash + "ee",
+	}
+	for name, data := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bad.torrent")
+			if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseTorrentFile(path); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}

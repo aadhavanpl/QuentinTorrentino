@@ -2,7 +2,6 @@ package torrent
 
 import (
 	"encoding/binary"
-	"fmt"
 	"net"
 	"time"
 )
@@ -17,7 +16,7 @@ type Client struct {
 	peerID   [20]byte
 }
 
-// NewClient dials the peer, completes the handshake and reads the bitfield
+// NewClient dials the peer and completes the handshake
 func NewClient(peer Peer, peerID, infoHash [20]byte) (*Client, error) {
 	conn, err := net.DialTimeout("tcp", peer.String(), 3*time.Second)
 	if err != nil {
@@ -29,16 +28,9 @@ func NewClient(peer Peer, peerID, infoHash [20]byte) (*Client, error) {
 		return nil, err
 	}
 
-	bf, err := recvBitfield(conn)
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-
 	return &Client{
 		Conn:     conn,
 		Choked:   true,
-		Bitfield: bf,
 		peer:     peer,
 		infoHash: infoHash,
 		peerID:   peerID,
@@ -50,64 +42,41 @@ func (c *Client) Read() (*Message, error) {
 	return ReadMessage(c.Conn)
 }
 
+// send writes a message, giving up on peers that stop reading
+func (c *Client) send(msg *Message) error {
+	c.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_, err := c.Conn.Write(msg.Serialize())
+	return err
+}
+
 // SendRequest sends a request for a block
 func (c *Client) SendRequest(index, begin, length int) error {
-	req := ParsePieceRequest(index, begin, length)
-	_, err := c.Conn.Write(req.Serialize())
-	return err
+	return c.send(ParsePieceRequest(index, begin, length))
 }
 
 // SendInterested tells the peer we want pieces from it
 func (c *Client) SendInterested() error {
-	msg := Message{ID: MsgInterested}
-	_, err := c.Conn.Write(msg.Serialize())
-	return err
+	return c.send(&Message{ID: MsgInterested})
 }
 
 // SendNotInterested tells the peer we don't want pieces from it
 func (c *Client) SendNotInterested() error {
-	msg := Message{ID: MsgNotInterested}
-	_, err := c.Conn.Write(msg.Serialize())
-	return err
+	return c.send(&Message{ID: MsgNotInterested})
 }
 
 // SendUnchoke tells the peer it can request pieces from us
 func (c *Client) SendUnchoke() error {
-	msg := Message{ID: MsgUnchoke}
-	_, err := c.Conn.Write(msg.Serialize())
-	return err
+	return c.send(&Message{ID: MsgUnchoke})
 }
 
 // SendChoke tells the peer it can't request pieces from us
 func (c *Client) SendChoke() error {
-	msg := Message{ID: MsgChoke}
-	_, err := c.Conn.Write(msg.Serialize())
-	return err
+	return c.send(&Message{ID: MsgChoke})
 }
 
 // SendHave tells the peer we have a piece
 func (c *Client) SendHave(index int) error {
 	msg := Message{ID: MsgHave, Payload: make([]byte, 4)}
 	binary.BigEndian.PutUint32(msg.Payload, uint32(index))
-	_, err := c.Conn.Write(msg.Serialize())
-	return err
-}
-
-// recvBitfield reads the bitfield the peer sends after the handshake
-func recvBitfield(conn net.Conn) (Bitfield, error) {
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	defer conn.SetDeadline(time.Time{})
-
-	msg, err := ReadMessage(conn)
-	if err != nil {
-		return nil, err
-	}
-	if msg == nil {
-		return nil, fmt.Errorf("Expected bitfield but got keep-alive")
-	}
-	if msg.ID != MsgBitfield {
-		return nil, fmt.Errorf("Expected bitfield but got ID %d", msg.ID)
-	}
-
-	return msg.Payload, nil
+	return c.send(&msg)
 }
