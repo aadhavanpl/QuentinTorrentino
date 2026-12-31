@@ -28,8 +28,10 @@ qt
 
 ```
 Torrent    Sintel   129 MB   11 files
+Saving to  ~/Movies/Sintel
 
-Peers      32 connected   304 of 304 tried
+Peers      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  304 of 304 tried
+           32 connected   272 failed
 
 Download   ━━━━━━━━━━━━━━━━━━━━━━━━────────────────  61%
            79 of 129 MB   6.2 MB/s   8s left
@@ -44,6 +46,8 @@ Download   ━━━━━━━━━━━━━━━━━━━━━━━
 | `qt -debug file.torrent` | show all logs above the progress bar |
 | `qt -debug file.torrent 2> debug.log` | write the logs to a file instead |
 | `qt -h` | show the help |
+
+In the peer bar, green is connected and red is failed. Most peers failing is normal, since many are offline or unreachable.
 
 Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
 

@@ -45,10 +45,11 @@ func testView() *downloadView {
 }
 
 func TestDownloadFrames(t *testing.T) {
-	const title = "Torrent    Sintel   129 MB   11 files\n"
+	const title = "Torrent    Sintel   129 MB   11 files\nSaving to  ./Sintel\n"
 	bar := func(filled int) string {
 		return strings.Repeat("━", filled) + strings.Repeat("─", 40-filled)
 	}
+	peers := "Peers      " + bar(40) + "  304 of 304 tried\n           32 connected   272 failed\n"
 	tests := []struct {
 		name   string
 		change func(v *downloadView)
@@ -57,39 +58,81 @@ func TestDownloadFrames(t *testing.T) {
 		{"finding", func(v *downloadView) { v.phase, v.now = torrent.PhaseFindingPeers, v.started },
 			title + "\nPeers      Finding peers.   304 found"},
 		{"connecting", func(v *downloadView) { v.done, v.tried, v.connected = 0, 152, 14 },
-			title + "\nPeers      " + bar(20) + "  152 of 304 tried\n           14 connected"},
+			title + "\nPeers      " + bar(20) + "  152 of 304 tried\n           14 connected   138 failed"},
 		{"downloading", func(v *downloadView) {},
-			title + "\nPeers      32 connected   304 of 304 tried\n\nDownload   " + bar(24) + "  61%\n           79 of 129 MB   6.2 MB/s   8s left"},
+			title + "\n" + peers + "\nDownload   " + bar(24) + "  61%\n           79 of 129 MB   6.2 MB/s   8s left"},
 		{"last pieces", func(v *downloadView) { v.done, v.samples = 129_000_000, nil },
-			title + "\nPeers      32 connected   304 of 304 tried\n\nDownload   " + bar(39) + "  99%\n           129 of 129 MB   0 KB/s   finishing"},
+			title + "\n" + peers + "\nDownload   " + bar(39) + "  99%\n           129 of 129 MB   0 KB/s   finishing"},
 		{"debug", func(v *downloadView) { v.debug = true },
-			title + "Peers      32 connected   304 of 304 tried\nDownload   " + bar(24) + "  61%   6.2 MB/s"},
+			title + peers + "Download   " + bar(24) + "  61%   6.2 MB/s"},
 	}
-	d := &display{live: true, color: true}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			v := testView()
 			tt.change(v)
-			frame := strings.Join(v.frame(d, 80), "\n")
+			frame := strings.Join(v.frame(&display{live: true, color: true}, 80), "\n")
 			if got := escapes.ReplaceAllString(frame, ""); got != tt.want {
 				t.Fatalf("got:\n%s\nwant:\n%s", got, tt.want)
-			}
-			if bars := strings.Count(frame, "\x1b[32m"); bars > 1 {
-				t.Fatalf("expected at most one green bar, got %d", bars)
 			}
 		})
 	}
 }
 
+func TestPeerBarColors(t *testing.T) {
+	v := testView()
+	v.found, v.tried, v.connected = 40, 30, 10
+	got := v.peerRows(&display{live: true, color: true}, 80)[0]
+	want := "\x1b[32m" + strings.Repeat("━", 10) + "\x1b[0m\x1b[31m" + strings.Repeat("━", 20) + "\x1b[0m\x1b[2m" + strings.Repeat("─", 10)
+	if !strings.Contains(got, want) {
+		t.Fatalf("got %q, want it to contain %q", got, want)
+	}
+}
+
+func TestPeerBarShowsASingleConnection(t *testing.T) {
+	v := testView()
+	v.found, v.tried, v.connected = 549, 549, 1
+	got := v.peerRows(&display{live: true, color: true}, 80)[0]
+	want := "\x1b[32m━\x1b[0m\x1b[31m" + strings.Repeat("━", 39) + "\x1b[0m"
+	if !strings.Contains(got, want) {
+		t.Fatalf("got %q, want it to contain %q", got, want)
+	}
+}
+
+func TestFinished(t *testing.T) {
+	stats := &torrent.Stats{}
+	stats.PeersFound.Store(3)
+	stats.PeersTried.Store(3)
+	stats.PeersConnected.Store(2)
+	v := newDownloadView(torrent.TorrentFile{Name: "x", Length: 100}, "~/x", false)
+	v.update(stats, time.Unix(1, 0))
+	stats.BytesDone.Store(100)
+	stats.PeersConnected.Store(0) // the download is over, so everyone gets disconnected
+	v.update(stats, time.Unix(2, 0))
+
+	lines := v.finished(&display{live: true})
+	if lines[len(lines)-1] != "" {
+		t.Error("expected a gap at the end")
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{"Saved to   ~/x\n", "2 connected   1 failed", "100%", "0 KB in 1s"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
 func TestBanner(t *testing.T) {
 	d := &display{live: true}
-	if full := bannerLines(d, 80, 24); len(full) != 8 {
-		t.Errorf("expected the full banner, got %q", full)
-	}
-	for _, size := range [][2]int{{76, 24}, {80, 19}, {10, 24}} {
-		small := bannerLines(d, size[0], size[1])
-		if len(small) != 3 || textWidth(small[1]) > size[0] {
-			t.Errorf("%v: expected just the name, got %q", size, small)
+	for size, want := range map[[2]int]string{
+		{117, 24}: wideBanner,
+		{116, 24}: compactBanner,
+		{77, 24}:  compactBanner,
+		{76, 24}:  "\nQuentin Torrentino\n",
+		{200, 19}: "\nQuentin Torrentino\n",
+		{10, 24}:  "\nQuentin T…\n",
+	} {
+		if got := strings.Join(bannerLines(d, size[0], size[1]), "\n"); got != want {
+			t.Errorf("%v: got\n%s", size, got)
 		}
 	}
 

@@ -50,11 +50,13 @@ func (v *downloadView) update(stats *torrent.Stats, now time.Time) {
 	}
 	v.now = now
 	v.phase = stats.Phase()
-	v.found = stats.PeersFound.Load()
-	v.tried = stats.PeersTried.Load()
-	v.connected = stats.PeersConnected.Load()
 	v.existing = stats.BytesExisting.Load()
 	v.done = stats.BytesDone.Load()
+	if v.done < v.total { // once complete, we're the ones hanging up on peers
+		v.found = stats.PeersFound.Load()
+		v.connected = stats.PeersConnected.Load() // before tried, so it's never higher
+		v.tried = stats.PeersTried.Load()
+	}
 
 	if v.phase != torrent.PhaseDownloading {
 		return // data found on disk doesn't count towards the speed
@@ -111,10 +113,6 @@ func (v *downloadView) isConnecting() bool {
 	return v.phase == torrent.PhaseDownloading && v.done == v.existing
 }
 
-func (v *downloadView) peers() string {
-	return fmt.Sprintf("%d connected   %d of %d tried", v.connected, v.tried, v.found)
-}
-
 // row starts a line with a label, or lines up with the row above without one
 func row(d *display, label, text string, width int) string {
 	padded := fmt.Sprintf("%-*s", labelWidth, label)
@@ -124,19 +122,44 @@ func row(d *display, label, text string, width int) string {
 	return d.style(styleDim, padded) + truncate(text, width-labelWidth)
 }
 
+// segment is a colored part of a bar
+type segment struct {
+	style  string
+	amount int64
+}
+
 // barRow draws a bar followed by text, leaving out the bar if it doesn't fit
-func barRow(d *display, label string, done, total int64, text string, width int) string {
+func barRow(d *display, label string, segments []segment, total int64, text string, width int) string {
 	barWidth := min(maxBarWidth, width-labelWidth-textWidth(text)-2)
 	if barWidth < 1 {
 		return row(d, label, text, width)
 	}
-	filled := 0
-	if total > 0 {
-		filled = min(int(float64(done)/float64(total)*float64(barWidth)), barWidth)
+	bar := ""
+	sum, drawn := int64(0), 0
+	for _, s := range segments {
+		sum += s.amount
+		end := drawn
+		if total > 0 {
+			end = min(int(float64(sum)/float64(total)*float64(barWidth)), barWidth)
+		}
+		if s.amount > 0 && end == drawn {
+			end = min(drawn+1, barWidth) // never hide a few connected peers
+		}
+		bar += d.style(s.style, strings.Repeat("━", max(end-drawn, 0)))
+		drawn = max(drawn, end)
 	}
-	return row(d, label, "", width) +
-		d.style(styleGreen, strings.Repeat("━", filled)) +
-		d.style(styleDim, strings.Repeat("─", barWidth-filled)) + "  " + text
+	bar += d.style(styleDim, strings.Repeat("─", barWidth-drawn))
+	return row(d, label, "", width) + bar + "  " + text
+}
+
+// peerRows shows how many peers worked out, in green, and how many didn't, in red
+func (v *downloadView) peerRows(d *display, width int) []string {
+	failed := v.tried - v.connected
+	segments := []segment{{styleGreen, v.connected}, {styleRed, failed}}
+	return []string{
+		barRow(d, "Peers", segments, v.found, fmt.Sprintf("%d of %d tried", v.tried, v.found), width),
+		row(d, "", fmt.Sprintf("%d connected   %d failed", v.connected, failed), width),
+	}
 }
 
 func (v *downloadView) torrentRow(d *display, width int) string {
@@ -149,36 +172,34 @@ func (v *downloadView) torrentRow(d *display, width int) string {
 }
 
 func (v *downloadView) downloadRow(d *display, text string, width int) string {
-	return barRow(d, "Download", v.done, v.total, fmt.Sprintf("%d%%", v.percent())+text, width)
+	return barRow(d, "Download", []segment{{styleGreen, v.done}}, v.total, fmt.Sprintf("%d%%", v.percent())+text, width)
 }
 
 // frame returns the lines to draw, none of them wider than width
 func (v *downloadView) frame(d *display, width int) []string {
-	lines := []string{v.torrentRow(d, width)}
-	if !v.debug {
-		lines = append(lines, "") // debug leaves as much room as possible for the logs
+	lines := []string{v.torrentRow(d, width), row(d, "Saving to", v.path, width)}
+	gap := []string{""}
+	if v.debug {
+		gap = nil // leaves as much room as possible for the logs
+	}
+	lines = append(lines, gap...)
+
+	switch v.phase {
+	case torrent.PhaseChecking:
+		return append(lines, row(d, "Download", v.status(), width))
+	case torrent.PhaseFindingPeers:
+		return append(lines, row(d, "Peers", v.status(), width))
 	}
 
-	switch {
-	case v.phase == torrent.PhaseChecking:
-		return append(lines, row(d, "Download", v.status(), width))
-	case v.phase == torrent.PhaseFindingPeers:
-		return append(lines, row(d, "Peers", v.status(), width))
-	case v.isConnecting():
-		tried := fmt.Sprintf("%d of %d tried", v.tried, v.found)
-		return append(lines,
-			barRow(d, "Peers", v.tried, v.found, tried, width),
-			row(d, "", fmt.Sprintf("%d connected", v.connected), width))
-	case v.debug:
-		speed := "   " + formatBytes(int64(v.speed())) + "/s"
-		return append(lines, row(d, "Peers", v.peers(), width), v.downloadRow(d, speed, width))
-	default:
-		return append(lines,
-			row(d, "Peers", v.peers(), width),
-			"",
-			v.downloadRow(d, "", width),
-			row(d, "", v.progress(), width))
+	lines = append(lines, v.peerRows(d, width)...)
+	if v.isConnecting() {
+		return lines
 	}
+	lines = append(lines, gap...)
+	if v.debug {
+		return append(lines, v.downloadRow(d, "   "+formatBytes(int64(v.speed()))+"/s", width))
+	}
+	return append(lines, v.downloadRow(d, "", width), row(d, "", v.progress(), width))
 }
 
 // plain describes the download on a single line, for logs and pipes
@@ -186,7 +207,8 @@ func (v *downloadView) plain() string {
 	if v.phase != torrent.PhaseDownloading {
 		return v.name + ": " + v.status()
 	}
-	return fmt.Sprintf("%s: %d%%   %s   %s", v.name, v.percent(), v.progress(), v.peers())
+	peers := fmt.Sprintf("%d connected   %d of %d tried", v.connected, v.tried, v.found)
+	return fmt.Sprintf("%s: %d%%   %s   %s", v.name, v.percent(), v.progress(), peers)
 }
 
 // finished returns the summary that stays on screen
@@ -195,26 +217,32 @@ func (v *downloadView) finished(d *display) []string {
 	if v.done > v.existing {
 		summary = fmt.Sprintf("%s in %s", formatBytes(v.done-v.existing), formatDuration(v.now.Sub(v.started)))
 	}
-	summary += "   saved to " + v.path
 	if !d.live {
-		return []string{v.name + ": " + summary}
+		return []string{v.name + ": " + summary + "   saved to " + v.path}
 	}
 	width, _ := d.size()
-	return []string{
+	lines := []string{
 		v.torrentRow(d, width),
-		"",
-		v.downloadRow(d, "", width),
 		// Not truncated, so that the path can always be read in full
-		row(d, "", "", width) + summary,
+		row(d, "Saved to", "", width) + v.path,
+		"",
 	}
+	if v.done > v.existing {
+		lines = append(append(lines, v.peerRows(d, width)...), "")
+	}
+	return append(lines, v.downloadRow(d, "", width), row(d, "", summary, width), "")
 }
 
 // stopped returns the lines to leave on screen after Ctrl+C
 func (v *downloadView) stopped(d *display) []string {
-	if v.done == 0 {
-		return []string{v.name + ": stopped"}
+	line := v.name + ": stopped"
+	if v.done > 0 {
+		line = fmt.Sprintf("%s: stopped at %d%%. Run the same command again to resume.", v.name, v.percent())
 	}
-	return []string{fmt.Sprintf("%s: stopped at %d%%. Run the same command again to resume.", v.name, v.percent())}
+	if !d.live {
+		return []string{line}
+	}
+	return []string{line, ""}
 }
 
 // splitBytes returns the amount and unit separately

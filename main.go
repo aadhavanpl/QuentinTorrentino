@@ -176,7 +176,7 @@ func download(d *display, path string, opts options, stats *torrent.Stats) error
 	done := make(chan error, 1)
 	go func() { done <- torrent.DownloadFile(tf, peers, peerId, outputPath, stats) }()
 
-	v := newDownloadView(tf, displayPath(outputPath), opts.debug)
+	v := newDownloadView(tf, fullPath(outputPath), opts.debug)
 	d.showBanner()
 	d.start()
 	defer d.stop()
@@ -202,10 +202,10 @@ func download(d *display, path string, opts options, stats *torrent.Stats) error
 	}
 }
 
-// displayPath makes relative paths look like paths, as in ./Sintel
-func displayPath(path string) string {
-	if filepath.IsAbs(path) || path[0] == '.' {
-		return path
+// fullPath tells the user exactly where a path is
+func fullPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
 	}
-	return "." + string(filepath.Separator) + path
+	return shortenHome(path)
 }
