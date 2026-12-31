@@ -25,7 +25,8 @@ type TorrentFile struct {
 	CreationDate int
 	InfoHash     [20]byte // SHA-1 produces 20-byte hash
 	Name         string
-	Length       int
+	Length       int         // total length of all files
+	Files        []FileEntry // empty for single-file torrents
 	PieceLength  int
 	PieceHashes  [][20]byte
 }
@@ -37,6 +38,7 @@ type Torrent struct {
 	PieceHashes [][20]byte
 	PieceLength int
 	Length      int
+	Files       []FileEntry
 	Name        string
 	timeout     time.Duration // defaultTimeout if zero
 }
@@ -318,8 +320,10 @@ func ParseTorrentFile(torrentFilePath string) (TorrentFile, error) {
 	pieces, _ := info["pieces"].(string)
 
 	length, _ := info["length"].(int)
+	entries := []FileEntry{}
 	if files, ok := info["files"].([]interface{}); ok {
 		length = 0
+		seen := map[string]bool{}
 		for _, f := range files {
 			file, ok := f.(map[string]interface{})
 			if !ok {
@@ -330,6 +334,16 @@ func ParseTorrentFile(torrentFilePath string) (TorrentFile, error) {
 				return TorrentFile{}, fmt.Errorf("invalid file length in info")
 			}
 			length += fileLength
+
+			path, err := parseFilePath(file["path"])
+			if err != nil {
+				return TorrentFile{}, err
+			}
+			if seen[path] {
+				return TorrentFile{}, fmt.Errorf("duplicate file path %q", path)
+			}
+			seen[path] = true
+			entries = append(entries, FileEntry{Path: path, Length: fileLength})
 		}
 	}
 
@@ -356,6 +370,7 @@ func ParseTorrentFile(torrentFilePath string) (TorrentFile, error) {
 		InfoHash:     infoHash,
 		Name:         name,
 		Length:       length,
+		Files:        entries,
 		PieceLength:  pieceLength,
 		PieceHashes:  pieceHashes,
 	}, nil
@@ -520,6 +535,8 @@ func ParseTrackerResponse(peersData []byte) ([]Peer, error) {
 	return peers, nil
 }
 
+// DownloadFile downloads the torrent to outputPath, which is a directory if the
+// torrent has multiple files
 func DownloadFile(torrentFile TorrentFile, peers []Peer, peerId [20]byte, outputPath string) error {
 	torrent := Torrent{
 		Peers:       peers,
@@ -528,6 +545,7 @@ func DownloadFile(torrentFile TorrentFile, peers []Peer, peerId [20]byte, output
 		PieceHashes: torrentFile.PieceHashes,
 		PieceLength: torrentFile.PieceLength,
 		Length:      torrentFile.Length,
+		Files:       torrentFile.Files,
 		Name:        torrentFile.Name,
 	}
 

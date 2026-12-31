@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
-	"os"
 	"sync"
 	"time"
 )
@@ -115,12 +114,6 @@ func (t *Torrent) calculateBoundsForPiece(index int) (begin int, end int) {
 		end = t.Length
 	}
 	return begin, end
-}
-
-// calculatePieceSize returns the size of a piece, which may be short for the last piece
-func (t *Torrent) calculatePieceSize(index int) int {
-	begin, end := t.calculateBoundsForPiece(index)
-	return end - begin
 }
 
 // readLoop forwards messages from the peer until the connection fails or stop is closed
@@ -363,16 +356,52 @@ func (t *Torrent) startDownloadWorker(peer Peer, pool *workPool, results chan<- 
 	}
 }
 
-// Download downloads the torrent and returns the assembled file bytes
-func (t *Torrent) Download() ([]byte, error) {
+// findMissingPieces returns the work left to do, given what's already on disk
+func (t *Torrent) findMissingPieces(store *storage, hasData bool) ([]*pieceWork, error) {
+	missing := []*pieceWork{}
+	for index, hash := range t.PieceHashes {
+		begin, end := t.calculateBoundsForPiece(index)
+		pw := &pieceWork{index, hash, end - begin}
+		if hasData {
+			buf := make([]byte, pw.length)
+			if err := store.readAt(buf, begin); err != nil {
+				return nil, err
+			}
+			if checkIntegrity(pw, buf) == nil {
+				continue
+			}
+		}
+		missing = append(missing, pw)
+	}
+	return missing, nil
+}
+
+// DownloadToFile downloads the torrent to the given path, writing each piece as
+// soon as it's verified. Pieces that are already there are not downloaded again
+func (t *Torrent) DownloadToFile(path string) error {
+	store, hasData, err := openStorage(path, t.Files, t.Length)
+	if err != nil {
+		return err
+	}
+	if hasData {
+		log.Printf("Checking existing data in %s\n", path)
+	}
+	missing, err := t.findMissingPieces(store, hasData)
+	if err != nil {
+		return err
+	}
+	donePieces := len(t.PieceHashes) - len(missing)
+	if donePieces > 0 {
+		log.Printf("Already have %d of %d pieces\n", donePieces, len(t.PieceHashes))
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
 	log.Printf("Starting download for %s from %d peers\n", t.Name, len(t.Peers))
 
 	// Init the pool of work and the channel for workers to send results
-	pending := make([]*pieceWork, len(t.PieceHashes))
-	for index, hash := range t.PieceHashes {
-		pending[index] = &pieceWork{index, hash, t.calculatePieceSize(index)}
-	}
-	pool := newWorkPool(pending)
+	pool := newWorkPool(missing)
 	defer close(pool.done) // stop remaining workers
 	results := make(chan *pieceResult)
 
@@ -393,38 +422,17 @@ func (t *Torrent) Download() ([]byte, error) {
 		close(results)
 	}()
 
-	// Collect results into a buffer until full
-	buf := make([]byte, t.Length)
-	donePieces := 0
+	// Write results to disk until complete
 	for res := range results {
-		begin, end := t.calculateBoundsForPiece(res.index)
-		copy(buf[begin:end], res.buf)
+		begin, _ := t.calculateBoundsForPiece(res.index)
+		if err := store.writeAt(res.buf, begin); err != nil {
+			return err
+		}
 		donePieces++
 		if donePieces == len(t.PieceHashes) {
-			return buf, nil
+			return nil
 		}
 	}
 
-	return nil, fmt.Errorf("could not download all pieces: got %d of %d from %d peer(s)", donePieces, len(t.PieceHashes), len(t.Peers))
-}
-
-// DownloadToFile downloads the torrent and writes it to the given path
-func (t *Torrent) DownloadToFile(path string) error {
-	buf, err := t.Download()
-	if err != nil {
-		return err
-	}
-
-	outFile, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer outFile.Close()
-
-	_, err = outFile.Write(buf)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return fmt.Errorf("could not download all pieces: got %d of %d from %d peer(s), run again to resume", donePieces, len(t.PieceHashes), len(t.Peers))
 }
