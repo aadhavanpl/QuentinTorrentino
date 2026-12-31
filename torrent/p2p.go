@@ -376,6 +376,12 @@ func (t *Torrent) findMissingPieces(store *storage, hasData bool) ([]*pieceWork,
 	return missing, nil
 }
 
+// formatProgress describes the pieces we have and the average speed of this run
+func formatProgress(done, total, downloaded int, elapsed time.Duration) string {
+	speed := float64(downloaded) / 1e6 / max(elapsed.Seconds(), 0.001)
+	return fmt.Sprintf("Downloaded %d/%d pieces (%.1f%%) at %.1f MB/s", done, total, 100*float64(done)/float64(total), speed)
+}
+
 // DownloadToFile downloads the torrent to the given path, writing each piece as
 // soon as it's verified. Pieces that are already there are not downloaded again
 func (t *Torrent) DownloadToFile(path string) error {
@@ -423,13 +429,22 @@ func (t *Torrent) DownloadToFile(path string) error {
 	}()
 
 	// Write results to disk until complete
+	start := time.Now()
+	lastLog := start
+	downloaded := 0
 	for res := range results {
 		begin, _ := t.calculateBoundsForPiece(res.index)
 		if err := store.writeAt(res.buf, begin); err != nil {
 			return err
 		}
 		donePieces++
-		if donePieces == len(t.PieceHashes) {
+		downloaded += len(res.buf)
+		isDone := donePieces == len(t.PieceHashes)
+		if isDone || time.Since(lastLog) >= time.Second {
+			lastLog = time.Now()
+			log.Println(formatProgress(donePieces, len(t.PieceHashes), downloaded, time.Since(start)))
+		}
+		if isDone {
 			return nil
 		}
 	}

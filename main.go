@@ -2,18 +2,25 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"os"
 
 	"github.com/aadhavanpl/quentin-torrentino/torrent"
 )
 
 func main() {
 	peerAddr := flag.String("peer", "", "Skip tracker discovery and connect directly to this peer (ip:port)")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: quentin-torrentino [-peer ip:port] <torrent-file> <output-path>")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 
 	args := flag.Args()
-	if len(args) < 2 {
-		log.Fatal("Usage: quentin-torrentino [-peer ip:port] <torrent-file> <output-path>")
+	if len(args) != 2 {
+		flag.Usage()
+		os.Exit(2)
 	}
 	torrentFilePath := args[0]
 	outputPath := args[1]
@@ -47,4 +54,5 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	log.Printf("Saved to %s\n", outputPath)
 }
