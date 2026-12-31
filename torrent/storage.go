@@ -33,7 +33,8 @@ func parseFilePath(value interface{}) (string, error) {
 
 // storage maps the torrent's contiguous bytes onto the files on disk
 type storage struct {
-	files []storageFile
+	files   []storageFile
+	hasData bool // whether any of the files already had content
 }
 
 type storageFile struct {
@@ -42,9 +43,9 @@ type storageFile struct {
 	length int
 }
 
-// openStorage prepares the output files at their final size, keeping whatever
-// they already contain. It also reports whether there was any existing data
-func openStorage(outputPath string, entries []FileEntry, length int) (*storage, bool, error) {
+// openStorage lays out the output files without touching the disk. It fails if
+// that would overwrite files that didn't come from this torrent
+func openStorage(outputPath string, entries []FileEntry, length int) (*storage, error) {
 	s := &storage{}
 	if len(entries) == 0 {
 		s.files = []storageFile{{path: outputPath, length: length}}
@@ -59,31 +60,35 @@ func openStorage(outputPath string, entries []FileEntry, length int) (*storage, 
 		offset += entry.Length
 	}
 
-	// Check every file before touching any of them
-	hasData := false
 	for _, f := range s.files {
 		info, err := os.Stat(f.path)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, false, fmt.Errorf("%s exists and is not a regular file", f.path)
+			return nil, fmt.Errorf("%s exists and is not a regular file", f.path)
 		}
-		if info.Size() > int64(f.length) {
-			return nil, false, fmt.Errorf("%s exists and is larger than the file in the torrent, refusing to overwrite it", f.path)
+		// Our own partial downloads are always at their final size
+		if info.Size() > 0 && info.Size() != int64(f.length) {
+			return nil, fmt.Errorf("%s already exists and is a different file, refusing to overwrite it", f.path)
 		}
-		hasData = hasData || info.Size() > 0
+		s.hasData = s.hasData || info.Size() > 0
 	}
 
+	return s, nil
+}
+
+// allocate creates the files at their final size, keeping existing content
+func (s *storage) allocate() error {
 	for _, f := range s.files {
 		if err := f.allocate(); err != nil {
-			return nil, false, err
+			return err
 		}
 	}
-	return s, hasData, nil
+	return nil
 }
 
 func (f storageFile) allocate() error {

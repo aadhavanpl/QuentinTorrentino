@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"log"
 	"net"
 	"net/url"
 	"time"
@@ -107,17 +106,8 @@ func udpAnnounce(conn net.Conn, connectionID uint64, infoHash, peerID [20]byte, 
 		return nil, fmt.Errorf("Transaction ID mismatch in announce response")
 	}
 
-	interval := binary.BigEndian.Uint32(res[8:12])
-	leechers := binary.BigEndian.Uint32(res[12:16])
-	seeders := binary.BigEndian.Uint32(res[16:20])
-
-	peers, err := ParseTrackerResponse(res[20:])
-	if err != nil {
-		return nil, err
-	}
-	log.Printf("Tracker returned %d peers (%d seeders, %d leechers, %d interval)\n", len(peers), seeders, leechers, interval)
-
-	return peers, nil
+	// The first 20 bytes also hold the interval, leechers and seeders
+	return ParseTrackerResponse(res[20:])
 }
 
 func randomUint32() uint32 {

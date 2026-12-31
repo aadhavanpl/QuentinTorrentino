@@ -20,13 +20,32 @@ tl;dr: parse -> connect -> download -> verify -> assemble
 ## Usage
 
 ```bash
-make build
-./quentin-torrentino <torrent-file> <output-path>
+make install   # puts qt in ~/.local/bin
+qt
 ```
 
-- `<output-path>` is the file to write, or the directory to write into if the torrent has multiple files.
-- If a download is interrupted, run the same command again to resume. Existing pieces are verified and only the missing ones are downloaded.
-- Use `-peer ip:port` to skip the trackers and the DHT, and download from a single peer.
+`qt` lists the torrents in the current folder and `~/Downloads`. Pick one with the arrow keys and it downloads into the current folder:
+
+```
+Sintel
+━━━━━━━━━━━━━━━━━━━━━━━━────────────────  61%
+
+79 of 129 MB   6.2 MB/s   8s left
+32 peers connected, 304 tried
+```
+
+| Command | |
+|---|---|
+| `qt file.torrent` | download this torrent |
+| `qt folder` | pick from the torrents in this folder |
+| `qt -o folder file.torrent` | save to another folder |
+| `qt -peer ip:port file.torrent` | skip the trackers and the DHT, and download from a single peer |
+| `qt -debug file.torrent` | show all logs above the progress bar |
+| `qt -debug file.torrent 2> debug.log` | write the logs to a file instead |
+
+Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
+
+Colors are turned off if `NO_COLOR` is set. Without a terminal, `qt` prints plain progress lines.
 
 Run the tests with `go test ./...`. Set `DHT_NETWORK_TEST=1` to include the live DHT test, which expects `/tmp/sintel.torrent`.
 

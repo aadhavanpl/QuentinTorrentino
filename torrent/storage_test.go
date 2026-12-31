@@ -2,6 +2,7 @@ package torrent
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -78,18 +79,63 @@ func TestDownloadResumes(t *testing.T) {
 	}
 }
 
-func TestDownloadRefusesLargerExistingFile(t *testing.T) {
+func TestDownloadRefusesUnrelatedFile(t *testing.T) {
 	content := testContent(100)
-	path := filepath.Join(t.TempDir(), "out.bin")
-	existing := bytes.Repeat([]byte("x"), 101)
-	if err := os.WriteFile(path, existing, 0o644); err != nil {
-		t.Fatal(err)
+	for _, size := range []int{1, 101} {
+		path := filepath.Join(t.TempDir(), "out.bin")
+		existing := bytes.Repeat([]byte("x"), size)
+		if err := os.WriteFile(path, existing, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := newTestTorrent(content, 100).DownloadToFile(path); err == nil {
+			t.Fatalf("size %d: expected an error", size)
+		}
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, existing) {
+			t.Fatalf("size %d: existing file was modified", size)
+		}
 	}
-	if err := newTestTorrent(content, 100).DownloadToFile(path); err == nil {
+}
+
+func TestDownloadLeavesNothingWithoutPeers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.bin")
+	tor := newTestTorrent(testContent(100), 100)
+	tor.findPeers = func() ([]Peer, error) { return nil, errors.New("no peers") }
+	if err := tor.DownloadToFile(path); err == nil {
 		t.Fatal("expected an error")
 	}
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, existing) {
-		t.Fatal("existing file was modified")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected no output file, got %v", err)
+	}
+}
+
+func TestDownloadReportsStats(t *testing.T) {
+	content := testContent(250)
+	tor := newTestTorrent(content, 100, fullSeeder(t, content, 100))
+	path := filepath.Join(t.TempDir(), "out.bin")
+	if err := tor.DownloadToFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if s := tor.Stats; s.BytesDone.Load() != 250 || s.BytesExisting.Load() != 0 || s.PeersTried.Load() != 1 {
+		t.Fatalf("unexpected stats: done %d, existing %d, tried %d", s.BytesDone.Load(), s.BytesExisting.Load(), s.PeersTried.Load())
+	}
+
+	again := newTestTorrent(content, 100)
+	if err := again.DownloadToFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if s := again.Stats; s.BytesDone.Load() != 250 || s.BytesExisting.Load() != 250 {
+		t.Fatalf("unexpected stats on rerun: done %d, existing %d", s.BytesDone.Load(), s.BytesExisting.Load())
+	}
+}
+
+func TestOutputPath(t *testing.T) {
+	if got, err := (TorrentFile{Name: "Sintel"}).OutputPath("dir"); err != nil || got != filepath.Join("dir", "Sintel") {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, name := range []string{"", "..", "../evil", "/etc/passwd"} {
+		if got, err := (TorrentFile{Name: name}).OutputPath("dir"); err == nil {
+			t.Errorf("%q: expected an error, got %q", name, got)
+		}
 	}
 }
 

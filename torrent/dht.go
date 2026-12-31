@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"log"
 	"net"
 	"sort"
 	"sync"
@@ -185,7 +184,7 @@ func (d *dhtClient) find(infoHash [20]byte) ([]Peer, error) {
 		return nil, fmt.Errorf("DHT found no peers for this infohash")
 	}
 
-	log.Printf("DHT discovered %d peer(s)\n", len(peers))
+	logf("dht", "found %d peers", len(peers))
 	return peers, nil
 }
 
@@ -385,18 +384,19 @@ func randomTransactionID() string {
 }
 
 // DiscoverPeers finds peers via trackers, supplementing with DHT
-func DiscoverPeers(torrentFile TorrentFile, peerId [20]byte) ([]Peer, error) {
-	peers, err := RequestPeers(torrentFile, peerId)
+func DiscoverPeers(torrentFile TorrentFile, peerId [20]byte, stats *Stats) ([]Peer, error) {
+	peers, err := RequestPeers(torrentFile, peerId, stats)
 	if err != nil {
-		log.Printf("Tracker discovery failed: %v\n", err)
+		logf("tracker", "%v", err)
 		peers = []Peer{}
 	}
 
 	dhtPeers, dhtErr := FindPeersDHT(torrentFile.InfoHash)
 	if dhtErr != nil {
-		log.Printf("DHT discovery failed: %v\n", dhtErr)
+		logf("dht", "%v", dhtErr)
 	} else {
 		peers = mergePeers(peers, dhtPeers)
+		stats.PeersFound.Store(int64(len(peers)))
 	}
 
 	if len(peers) == 0 {

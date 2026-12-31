@@ -187,10 +187,3 @@ func TestDownloadFailsCleanly(t *testing.T) {
 		})
 	}
 }
-
-func TestFormatProgress(t *testing.T) {
-	got := formatProgress(1, 8, 3_000_000, 2*time.Second)
-	if want := "Downloaded 1/8 pieces (12.5%) at 1.5 MB/s"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-}

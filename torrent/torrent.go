@@ -4,14 +4,15 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +41,9 @@ type Torrent struct {
 	Length      int
 	Files       []FileEntry
 	Name        string
-	timeout     time.Duration // defaultTimeout if zero
+	Stats       *Stats                 // optional
+	findPeers   func() ([]Peer, error) // used if Peers is empty
+	timeout     time.Duration          // defaultTimeout if zero
 }
 
 type Peer struct {
@@ -409,7 +412,7 @@ func BuildTrackerUrl(announce string, torrentFile TorrentFile, peerId [20]byte) 
 }
 
 // RequestPeers queries every tracker in parallel, merging the unique peers it finds
-func RequestPeers(torrentFile TorrentFile, peerId [20]byte) ([]Peer, error) {
+func RequestPeers(torrentFile TorrentFile, peerId [20]byte, stats *Stats) ([]Peer, error) {
 	trackers := []string{}
 	if torrentFile.Announce != "" {
 		trackers = append(trackers, torrentFile.Announce)
@@ -419,39 +422,32 @@ func RequestPeers(torrentFile TorrentFile, peerId [20]byte) ([]Peer, error) {
 	}
 
 	var wg sync.WaitGroup
-	peersCh := make(chan []Peer, len(trackers))
+	var mu sync.Mutex
+	peers := []Peer{}
 	for _, tracker := range trackers {
 		wg.Add(1)
 		go func(tracker string) {
 			defer wg.Done()
 			trackerPeers, err := requestPeersFromTracker(torrentFile, peerId, tracker)
 			if err != nil {
-				log.Printf("Tracker %s failed: %v\n", tracker, err)
+				logf("tracker", "%s failed: %v", tracker, err)
 				return
 			}
-			peersCh <- trackerPeers
+			logf("tracker", "%s returned %d peers", tracker, len(trackerPeers))
+
+			mu.Lock()
+			defer mu.Unlock()
+			peers = mergePeers(peers, trackerPeers)
+			stats.PeersFound.Store(int64(len(peers)))
 		}(tracker)
 	}
 	wg.Wait()
-	close(peersCh)
-
-	peers := []Peer{}
-	seen := map[string]bool{}
-	for trackerPeers := range peersCh {
-		for _, p := range trackerPeers {
-			key := p.String()
-			if !seen[key] {
-				seen[key] = true
-				peers = append(peers, p)
-			}
-		}
-	}
 
 	if len(peers) == 0 {
 		return nil, fmt.Errorf("All %d tracker(s) failed to return peers", len(trackers))
 	}
 
-	log.Printf("Discovered %d unique peer(s) across %d tracker(s)\n", len(peers), len(trackers))
+	logf("tracker", "found %d unique peers across %d trackers", len(peers), len(trackers))
 	return peers, nil
 }
 
@@ -472,6 +468,11 @@ func requestPeersHTTP(trackerUrl string) ([]Peer, error) {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	resp, err := httpClient.Get(trackerUrl)
 	if err != nil {
+		// Leave out the full URL, which is long and may hold a passkey
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -535,9 +536,18 @@ func ParseTrackerResponse(peersData []byte) ([]Peer, error) {
 	return peers, nil
 }
 
+// OutputPath returns where the torrent is saved inside dir
+func (tf TorrentFile) OutputPath(dir string) (string, error) {
+	name, err := parseFilePath([]interface{}{tf.Name})
+	if err != nil {
+		return "", fmt.Errorf("torrent has no usable name: %w", err)
+	}
+	return filepath.Join(dir, name), nil
+}
+
 // DownloadFile downloads the torrent to outputPath, which is a directory if the
-// torrent has multiple files
-func DownloadFile(torrentFile TorrentFile, peers []Peer, peerId [20]byte, outputPath string) error {
+// torrent has multiple files. If no peers are given, it discovers them
+func DownloadFile(torrentFile TorrentFile, peers []Peer, peerId [20]byte, outputPath string, stats *Stats) error {
 	torrent := Torrent{
 		Peers:       peers,
 		PeerID:      peerId,
@@ -547,6 +557,10 @@ func DownloadFile(torrentFile TorrentFile, peers []Peer, peerId [20]byte, output
 		Length:      torrentFile.Length,
 		Files:       torrentFile.Files,
 		Name:        torrentFile.Name,
+		Stats:       stats,
+		findPeers: func() ([]Peer, error) {
+			return DiscoverPeers(torrentFile, peerId, stats)
+		},
 	}
 
 	return torrent.DownloadToFile(outputPath)

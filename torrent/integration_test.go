@@ -43,7 +43,7 @@ func TestDownloadFileEndToEnd(t *testing.T) {
 	peer := Peer{IP: net.ParseIP("127.0.0.1"), Port: uint16(port)}
 
 	outputPath := filepath.Join(t.TempDir(), "out.bin")
-	if err := DownloadFile(tf, []Peer{peer}, peerID, outputPath); err != nil {
+	if err := DownloadFile(tf, []Peer{peer}, peerID, outputPath, &Stats{}); err != nil {
 		t.Fatalf("DownloadFile failed: %v", err)
 	}
 
