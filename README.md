@@ -19,43 +19,18 @@ tl;dr: parse -> connect -> download -> verify -> assemble
 
 ## Usage
 
+<img width="1103" height="267" alt="Screenshot 2026-12-31 at 7 08 17 PM" src="https://github.com/user-attachments/assets/9e99d7cb-ba32-45e1-86c9-31ddacfbbc2d" />
+
 ```bash
-make install   # puts qt in ~/.local/bin
-qt
+make install                              # binary setup
+qt                                        # interactive menu
+qt file.torrent                           # specific torrent
+qt folder                                 # save to a folder
+qt -o folder file.torrent
+
+qt -h                                     # show help
+qt -debug                                 # show all logs
 ```
-
-`qt` lists the torrents in the current folder and `~/Downloads`. Pick one with the arrow keys and it downloads into the current folder:
-
-```
-Torrent    Sintel   129 MB   11 files
-Saving to  ~/Movies/Sintel
-
-Peers      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  304 of 304 tried
-           32 connected   272 failed
-
-Download   ━━━━━━━━━━━━━━━━━━━━━━━━────────────────  61%
-           79 of 129 MB   6.2 MB/s   8s left
-```
-
-| Command | |
-|---|---|
-| `qt file.torrent` | download this torrent |
-| `qt folder` | pick from the torrents in this folder |
-| `qt -o folder file.torrent` | save to another folder |
-| `qt -peer ip:port file.torrent` | skip the trackers and the DHT, and download from a single peer |
-| `qt -debug file.torrent` | show all logs above the progress bar |
-| `qt -debug file.torrent 2> debug.log` | write the logs to a file instead |
-| `qt -h` | show the help |
-
-In the peer bar, green is connected and red is failed. Most peers failing is normal, since many are offline or unreachable.
-
-Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
-
-Colors are turned off if `NO_COLOR` is set. Without a terminal, `qt` prints plain progress lines.
-
-Run the tests with `go test ./...`. Set `DHT_NETWORK_TEST=1` to include the live DHT test, which expects `/tmp/sintel.torrent`.
-
-Not supported: seeding, magnet links, WebSocket (`wss://`) trackers, encrypted connections and IPv6 peer discovery.
 
 ## `.torrent` file structure
 > Contains the torrent metadata and the information to connect to the trackers, encoded in **Bencode**
@@ -87,3 +62,9 @@ This project uses a [pre-built parser](https://github.com/jackpal/bencode-go).
 
 ## Inspiration
 [Jesse Li](https://blog.jse.li/)
+
+## Notes
+- In the peer bar, green is connected and red is failed. Most peers failing is normal, since many are offline or unreachable.
+- Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
+- Colors are turned off if `NO_COLOR` is set. Without a terminal, `qt` prints plain progress lines.
+- Not supported: seeding, magnet links, WebSocket (`wss://`) trackers, encrypted connections and IPv6 peer discovery.
