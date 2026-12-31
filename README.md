@@ -1,5 +1,10 @@
 # Quentin Torrentino
 
+<img width="5120" height="1424" alt="banner" src="https://github.com/user-attachments/assets/9d127b82-3e0f-4288-a8ba-a2fd918469e7" />
+
+<br>
+<br>
+
 > A (very) simple BitTorrent client built using GO
 
 ## Idea
