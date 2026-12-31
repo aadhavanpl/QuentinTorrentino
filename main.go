@@ -9,21 +9,24 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/aadhavanpl/quentin-torrentino/torrent"
 )
 
-const usage = `Usage: qt [options] [torrent-file or folder]
-
-Without a torrent file, qt lists the ones in the current folder and ~/Downloads.
-
-Options:
-  -o <folder>     save to this folder instead of the current one
-  -peer ip:port   download from this peer only
-  -debug          show all logs
-`
+// helpText pairs each usage with what it does
+var helpText = [][2]string{
+	{"qt", "pick from this folder and ~/Downloads"},
+	{"qt file.torrent", "download this torrent"},
+	{"qt folder", "pick from this folder"},
+	{},
+	{"-o folder", "save somewhere else"},
+	{"-peer ip:port", "download from this peer only"},
+	{"-debug", "show all logs"},
+	{"-h, -help", "show this help"},
+}
 
 const refreshInterval = 100 * time.Millisecond
 
@@ -73,11 +76,12 @@ func run(args []string) int {
 
 	opts, err := parseArgs(args)
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Print(usage)
+		d.showBanner()
+		d.finish(helpLines(d))
 		return 0
 	}
 	if err != nil {
-		d.fail(err, "Run qt -help to see the options.")
+		d.fail(err, "Run qt -h to see the options.")
 		return 2
 	}
 
@@ -114,6 +118,15 @@ func run(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func helpLines(d *display) []string {
+	lines := []string{}
+	for _, entry := range helpText {
+		line := fmt.Sprintf("%-22s", entry[0]) + d.style(styleDim, entry[1])
+		lines = append(lines, strings.TrimRight(line, " "))
+	}
+	return lines
 }
 
 // chooseTorrent resolves what the user passed to a torrent file, asking if needed
@@ -163,7 +176,8 @@ func download(d *display, path string, opts options, stats *torrent.Stats) error
 	done := make(chan error, 1)
 	go func() { done <- torrent.DownloadFile(tf, peers, peerId, outputPath, stats) }()
 
-	v := newDownloadView(tf.Name, displayPath(outputPath), int64(tf.Length), opts.debug)
+	v := newDownloadView(tf, displayPath(outputPath), opts.debug)
+	d.showBanner()
 	d.start()
 	defer d.stop()
 	ticker := time.NewTicker(refreshInterval)

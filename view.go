@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	labelWidth  = 11
 	maxBarWidth = 40
 	speedWindow = 5 * time.Second // speed is averaged over this long
 )
@@ -22,6 +23,7 @@ type sample struct {
 type downloadView struct {
 	name, path string
 	total      int64
+	files      int
 	debug      bool
 
 	phase            torrent.Phase
@@ -32,8 +34,14 @@ type downloadView struct {
 	samples          []sample
 }
 
-func newDownloadView(name, path string, total int64, debug bool) *downloadView {
-	return &downloadView{name: clean(name), path: clean(path), total: total, debug: debug}
+func newDownloadView(tf torrent.TorrentFile, path string, debug bool) *downloadView {
+	return &downloadView{
+		name:  clean(tf.Name),
+		path:  clean(path),
+		total: int64(tf.Length),
+		files: max(len(tf.Files), 1),
+		debug: debug,
+	}
 }
 
 func (v *downloadView) update(stats *torrent.Stats, now time.Time) {
@@ -88,49 +96,88 @@ func (v *downloadView) progress() string {
 	parts := []string{formatProgress(v.done, v.total)}
 	speed := v.speed()
 	parts = append(parts, formatBytes(int64(speed))+"/s")
-	if speed > 0 {
-		left := time.Duration(float64(v.total-v.done) / speed * float64(time.Second))
-		parts = append(parts, formatDuration(left)+" left")
+	left := time.Duration(float64(v.total-v.done) / max(speed, 1) * float64(time.Second))
+	switch {
+	case v.percent() >= 99 && (speed == 0 || left < time.Second):
+		parts = append(parts, "finishing") // the last pieces can take a while
+	case speed > 0:
+		parts = append(parts, formatDuration(max(left, time.Second))+" left")
 	}
 	return strings.Join(parts, "   ")
 }
 
+// isConnecting reports whether we're still waiting for the first piece
+func (v *downloadView) isConnecting() bool {
+	return v.phase == torrent.PhaseDownloading && v.done == v.existing
+}
+
 func (v *downloadView) peers() string {
-	noun := "peers"
-	if v.connected == 1 {
-		noun = "peer"
+	return fmt.Sprintf("%d connected   %d of %d tried", v.connected, v.tried, v.found)
+}
+
+// row starts a line with a label, or lines up with the row above without one
+func row(d *display, label, text string, width int) string {
+	padded := fmt.Sprintf("%-*s", labelWidth, label)
+	if width <= labelWidth {
+		return d.style(styleDim, truncate(padded, width))
 	}
-	return fmt.Sprintf("%d %s connected, %d tried", v.connected, noun, v.tried)
+	return d.style(styleDim, padded) + truncate(text, width-labelWidth)
 }
 
-func (v *downloadView) bar(d *display, width int) string {
-	barWidth := max(min(maxBarWidth, width-7), 1)
-	filled := min(int(float64(v.done)/float64(v.total)*float64(barWidth)), barWidth)
-	return d.style(styleGreen, strings.Repeat("━", filled)) +
-		d.style(styleDim, strings.Repeat("─", barWidth-filled)) +
-		fmt.Sprintf("  %d%%", v.percent())
+// barRow draws a bar followed by text, leaving out the bar if it doesn't fit
+func barRow(d *display, label string, done, total int64, text string, width int) string {
+	barWidth := min(maxBarWidth, width-labelWidth-textWidth(text)-2)
+	if barWidth < 1 {
+		return row(d, label, text, width)
+	}
+	filled := 0
+	if total > 0 {
+		filled = min(int(float64(done)/float64(total)*float64(barWidth)), barWidth)
+	}
+	return row(d, label, "", width) +
+		d.style(styleGreen, strings.Repeat("━", filled)) +
+		d.style(styleDim, strings.Repeat("─", barWidth-filled)) + "  " + text
 }
 
-func (v *downloadView) title(d *display, width int) string {
-	return d.style(styleBold, truncate(v.name, width))
+func (v *downloadView) torrentRow(d *display, width int) string {
+	details := "   " + formatBytes(v.total) + "   " + formatFiles(v.files)
+	room := width - labelWidth - textWidth(details)
+	if room < 10 {
+		return row(d, "Torrent", v.name, width)
+	}
+	return row(d, "Torrent", "", width) + d.style(styleBold, truncate(v.name, room)) + details
+}
+
+func (v *downloadView) downloadRow(d *display, text string, width int) string {
+	return barRow(d, "Download", v.done, v.total, fmt.Sprintf("%d%%", v.percent())+text, width)
 }
 
 // frame returns the lines to draw, none of them wider than width
 func (v *downloadView) frame(d *display, width int) []string {
-	if v.phase != torrent.PhaseDownloading {
-		return []string{v.title(d, width), d.style(styleDim, truncate(v.status(), width))}
+	lines := []string{v.torrentRow(d, width)}
+	if !v.debug {
+		lines = append(lines, "") // debug leaves as much room as possible for the logs
 	}
-	if v.debug {
-		// Leave as much room as possible for the logs
-		details := fmt.Sprintf("   %s/s   %d of %d peers", formatBytes(int64(v.speed())), v.connected, v.tried)
-		return []string{v.title(d, width), v.bar(d, width) + truncate(details, max(width-maxBarWidth-6, 0))}
-	}
-	return []string{
-		v.title(d, width),
-		v.bar(d, width),
-		"",
-		truncate(v.progress(), width),
-		d.style(styleDim, truncate(v.peers(), width)),
+
+	switch {
+	case v.phase == torrent.PhaseChecking:
+		return append(lines, row(d, "Download", v.status(), width))
+	case v.phase == torrent.PhaseFindingPeers:
+		return append(lines, row(d, "Peers", v.status(), width))
+	case v.isConnecting():
+		tried := fmt.Sprintf("%d of %d tried", v.tried, v.found)
+		return append(lines,
+			barRow(d, "Peers", v.tried, v.found, tried, width),
+			row(d, "", fmt.Sprintf("%d connected", v.connected), width))
+	case v.debug:
+		speed := "   " + formatBytes(int64(v.speed())) + "/s"
+		return append(lines, row(d, "Peers", v.peers(), width), v.downloadRow(d, speed, width))
+	default:
+		return append(lines,
+			row(d, "Peers", v.peers(), width),
+			"",
+			v.downloadRow(d, "", width),
+			row(d, "", v.progress(), width))
 	}
 }
 
@@ -148,12 +195,18 @@ func (v *downloadView) finished(d *display) []string {
 	if v.done > v.existing {
 		summary = fmt.Sprintf("%s in %s", formatBytes(v.done-v.existing), formatDuration(v.now.Sub(v.started)))
 	}
-	saved := d.style(styleDim, "saved to "+v.path)
+	summary += "   saved to " + v.path
 	if !d.live {
-		return []string{fmt.Sprintf("%s: %s   %s", v.name, summary, saved)}
+		return []string{v.name + ": " + summary}
 	}
 	width, _ := d.size()
-	return []string{v.title(d, width), v.bar(d, width), "", summary + "   " + saved}
+	return []string{
+		v.torrentRow(d, width),
+		"",
+		v.downloadRow(d, "", width),
+		// Not truncated, so that the path can always be read in full
+		row(d, "", "", width) + summary,
+	}
 }
 
 // stopped returns the lines to leave on screen after Ctrl+C
@@ -181,6 +234,13 @@ func splitBytes(n int64) (string, string) {
 func formatBytes(n int64) string {
 	amount, unit := splitBytes(n)
 	return amount + " " + unit
+}
+
+func formatFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
 }
 
 // formatProgress leaves out the first unit if both are the same

@@ -27,11 +27,12 @@ qt
 `qt` lists the torrents in the current folder and `~/Downloads`. Pick one with the arrow keys and it downloads into the current folder:
 
 ```
-Sintel
-━━━━━━━━━━━━━━━━━━━━━━━━────────────────  61%
+Torrent    Sintel   129 MB   11 files
 
-79 of 129 MB   6.2 MB/s   8s left
-32 peers connected, 304 tried
+Peers      32 connected   304 of 304 tried
+
+Download   ━━━━━━━━━━━━━━━━━━━━━━━━────────────────  61%
+           79 of 129 MB   6.2 MB/s   8s left
 ```
 
 | Command | |
@@ -42,6 +43,7 @@ Sintel
 | `qt -peer ip:port file.torrent` | skip the trackers and the DHT, and download from a single peer |
 | `qt -debug file.torrent` | show all logs above the progress bar |
 | `qt -debug file.torrent 2> debug.log` | write the logs to a file instead |
+| `qt -h` | show the help |
 
 Press Ctrl+C to stop. Run the same command again to resume: existing pieces are verified and only the missing ones are downloaded.
 

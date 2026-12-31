@@ -417,6 +417,7 @@ func (t *Torrent) DownloadToFile(path string) error {
 		return nil
 	}
 
+	t.Stats.PeersFound.Store(int64(len(t.Peers)))
 	t.Stats.setPhase(PhaseDownloading)
 	logf("piece", "downloading %d pieces from %d peers", len(missing), len(t.Peers))
 

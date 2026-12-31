@@ -121,19 +121,15 @@ func pickerFrame(d *display, choices []choice, selected, width, height int) []st
 	}
 	nameWidth = min(nameWidth, max(width-40, 10))
 
-	rows := min(len(choices), max(height-4, 1))
+	rows := min(len(choices), max(height-len(bannerLines(d, width, height))-4, 1))
 	first := min(max(selected-rows/2, 0), len(choices)-rows)
 
 	lines := []string{}
 	for i := first; i < first+rows; i++ {
 		c := choices[i]
-		files := fmt.Sprintf("%d files", c.files)
-		if c.files == 1 {
-			files = "1 file"
-		}
 		name := truncate(c.name, nameWidth)
 		name += strings.Repeat(" ", nameWidth-textWidth(name))
-		row := strings.TrimRight(fmt.Sprintf("%s   %7s   %-9s  %s", name, formatBytes(c.size), files, c.folder), " ")
+		row := strings.TrimRight(fmt.Sprintf("%s   %7s   %-9s  %s", name, formatBytes(c.size), formatFiles(c.files), c.folder), " ")
 		if i == selected {
 			lines = append(lines, d.style(styleBold, truncate("› "+row, width)))
 		} else {
@@ -166,6 +162,7 @@ func pickTorrent(d *display, dirs []string) (string, error) {
 		return "", err
 	}
 	defer term.Restore(stdin, state)
+	d.showBanner()
 	d.start()
 	defer d.stop()
 	defer d.draw(nil)

@@ -25,14 +25,15 @@ const (
 // display draws a block of lines at the bottom of the terminal and redraws it in
 // place. Without a terminal it falls back to printing plain lines
 type display struct {
-	mu        sync.Mutex
-	out       io.Writer
-	errOut    io.Writer
-	live      bool // out is a terminal
-	errLive   bool // errOut is a terminal
-	color     bool
-	block     []string // lines currently on screen
-	lastPlain time.Time
+	mu          sync.Mutex
+	out         io.Writer
+	errOut      io.Writer
+	live        bool // out is a terminal
+	errLive     bool // errOut is a terminal
+	color       bool
+	block       []string // lines currently on screen
+	bannerShown bool
+	lastPlain   time.Time
 }
 
 func newDisplay() *display {
