@@ -3,7 +3,7 @@
 BINARY = quentin-torrentino
 
 run:
-	go run .
+	go run . $(ARGS)
 
 build:
 	go build -o $(BINARY)

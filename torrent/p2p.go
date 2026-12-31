@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -135,7 +136,7 @@ func checkIntegrity(pw *pieceWork, buf []byte) error {
 func (t *Torrent) startDownloadWorker(peer Peer, workQueue chan *pieceWork, results chan *pieceResult) {
 	c, err := NewClient(peer, t.PeerID, t.InfoHash)
 	if err != nil {
-		log.Printf("Could not handshake with %s. Disconnecting\n", peer.IP)
+		log.Printf("Could not handshake with %s: %v\n", peer.IP, err)
 		return
 	}
 	defer c.Conn.Close()
@@ -171,7 +172,7 @@ func (t *Torrent) startDownloadWorker(peer Peer, workQueue chan *pieceWork, resu
 
 // Download downloads the torrent and returns the assembled file bytes
 func (t *Torrent) Download() ([]byte, error) {
-	log.Printf("Starting download for %s\n", t.Name)
+	log.Printf("Starting download for %s from %d peers\n", t.Name, len(t.Peers))
 
 	// Init queues for workers to retrieve work and send results
 	workQueue := make(chan *pieceWork, len(t.PieceHashes))
@@ -182,20 +183,37 @@ func (t *Torrent) Download() ([]byte, error) {
 	}
 
 	// Start workers
+	var workers sync.WaitGroup
 	for _, peer := range t.Peers {
-		go t.startDownloadWorker(peer, workQueue, results)
+		workers.Add(1)
+		go func(peer Peer) {
+			defer workers.Done()
+			t.startDownloadWorker(peer, workQueue, results)
+		}(peer)
 	}
+
+	// Close the results channel once every worker has exited, so that a
+	// total failure surfaces as an error instead of hanging forever
+	go func() {
+		workers.Wait()
+		close(results)
+	}()
 
 	// Collect results into a buffer until full
 	buf := make([]byte, t.Length)
 	donePieces := 0
-	for donePieces < len(t.PieceHashes) {
-		res := <-results
+	for res := range results {
 		begin, end := t.calculateBoundsForPiece(res.index)
 		copy(buf[begin:end], res.buf)
 		donePieces++
+		if donePieces == len(t.PieceHashes) {
+			close(workQueue) // stop remaining workers
+		}
 	}
-	close(workQueue)
+
+	if donePieces < len(t.PieceHashes) {
+		return nil, fmt.Errorf("could not download all pieces: got %d of %d from %d peer(s)", donePieces, len(t.PieceHashes), len(t.Peers))
+	}
 
 	return buf, nil
 }
