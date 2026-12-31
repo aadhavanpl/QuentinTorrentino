@@ -121,10 +121,10 @@ func pickerFrame(d *display, choices []choice, selected, width, height int) []st
 	}
 	nameWidth = min(nameWidth, max(width-40, 10))
 
-	rows := min(len(choices), max(height-len(bannerLines(d, width, height))-4, 1))
+	rows := min(len(choices), max(height-len(bannerLines(d, width, height))-6, 1))
 	first := min(max(selected-rows/2, 0), len(choices)-rows)
 
-	lines := []string{}
+	lines := []string{truncate("Choose a torrent", width), ""}
 	for i := first; i < first+rows; i++ {
 		c := choices[i]
 		name := truncate(c.name, nameWidth)
