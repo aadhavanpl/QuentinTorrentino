@@ -1,5 +1,10 @@
 # QuentinTorrentino
 
+[![Version](https://img.shields.io/github/v/release/aadhavanpl/QuentinTorrentino?logo=github&logoColor=white&label=version&color=AA5CC3)](https://github.com/aadhavanpl/QuentinTorrentino/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-00A4DC?logo=gnubash&logoColor=white)](#installation)
+[![Go](https://img.shields.io/github/go-mod/go-version/aadhavanpl/QuentinTorrentino?logo=go&logoColor=white&label=go&color=00ADD8)](go.mod)
+[![License](https://img.shields.io/github/license/aadhavanpl/QuentinTorrentino?color=E9573F)](LICENSE)
+
 <img width="5120" height="1424" alt="banner" src="https://github.com/user-attachments/assets/9d127b82-3e0f-4288-a8ba-a2fd918469e7" />
 
 <br>
